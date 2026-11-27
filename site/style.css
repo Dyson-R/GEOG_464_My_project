@@ -224,3 +224,34 @@ button.species-row {
 }
 button.species-row:hover, button.species-row:focus-visible { background: #eef3ee; }
 button.species-row.selected { background: #e2ece2; outline: 2px solid var(--accent); }
+
+/* ---- Tree clusters: the number of trees, written on top of each cluster circle ---- */
+.leaflet-tooltip.cluster-label {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: #ffffff;
+  font: 700 11px/1 system-ui, sans-serif;
+  text-shadow: 0 0 3px rgba(0, 0, 0, 0.9);   /* readable on light and dark cluster colours */
+  pointer-events: none;                      /* clicks go through to the circle */
+}
+
+/* "Add points" panel from memory.js: the part that opens and closes */
+.memory-body[hidden] { display: none; }
+
+/* ---- Legend: two columns side by side (temperatures | trees), so it's wider and less tall ---- */
+.legend { line-height: 1.45; }
+.legend-body:not([hidden]) { display: flex; gap: 18px; align-items: flex-start; }
+.legend-col { white-space: nowrap; }
+@media (max-width: 700px) {
+  .legend-body:not([hidden]) { display: block; }   /* phones: one column, it scrolls inside */
+  .legend-col + .legend-col { margin-top: 6px; }
+}
+
+/* ---- Legend: only the borough ranges or only the heat zone ranges show, depending on the zoom ---- */
+.legend-boroughs[hidden], .legend-zones[hidden] { display: none; }
+
+/* ---- About the data ---- */
+.data-notes { margin: 0; padding-left: 1.2em; font-size: 14px; line-height: 1.5; }
+.data-notes li + li { margin-top: 6px; }

@@ -23,7 +23,8 @@ const MEMORY = {
     // Colours avoid the map's heat colours (yellow to red) so the points stand out on the heat zones.
     plant:   { label: "Proposed planting site",   colour: "#c51b7d" },
     missing: { label: "Tree missing on map",      colour: "#4a1486" },
-    damage:  { label: "Damaged/Removed tree",     colour: "#0571b0" }
+    damage:  { label: "Damaged/Removed tree",     colour: "#0571b0" },
+    hot:     { label: "Hotspot",                  colour: "#111111" }
   },
   maxNote: 80,                       // characters
   // Where points may go: south, north, west, east. null means anywhere.

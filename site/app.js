@@ -89,15 +89,22 @@ resetControl.addTo(map);
 // ---------- TREE TYPE FILTER ("Show only…") ----------
 // Each tree's group comes from its English species name, e.g. "Deborah Norway Maple" -> Maples.
 // The groups are checked in this order, and anything that matches none of them is "Other".
+// Each tree type has its own colour. Types in the same family (the maples, the honey-locusts) share a
+// colour family in different shades, so they read as related but can still be told apart.
+// No yellows, oranges or reds: on this map those mean heat. The groups are checked in this order.
 const TREE_GROUPS = [
-// Each group has its own dot colour. They avoid yellows, oranges and reds, which already mean heat.
-  { key: 'maples',  label: 'Maples',        colour: '#1a9641', test: /\bmaple\b/i },
-  { key: 'ashes',   label: 'Ashes',         colour: '#2c7bb6', test: /\bash\b/i, not: /mountain-ash|prickly-ash/i },
-  { key: 'locusts', label: 'Honey-locusts', colour: '#7b3294', test: /honey-?locust/i },
-  { key: 'lindens', label: 'Lindens',       colour: '#35b7c4', test: /\blinden\b|\bbasswood\b/i },
-  { key: 'oaks',    label: 'Oaks',          colour: '#8c510a', test: /\boak\b/i },
-  { key: 'elms',    label: 'Elms',          colour: '#222222', test: /\belm\b/i },
-  { key: 'conifers', label: 'Conifers (pines, spruces, cedars…)', colour: '#00441b',
+  { key: 'norway',   label: 'Norway maples',       colour: '#1f7a3a', test: /norway maple/i },
+  { key: 'silver',   label: 'Silver maples',       colour: '#4fb35a', test: /silver maple/i },
+  { key: 'maples',   label: 'Other maples',        colour: '#9fd88f', test: /\bmaple\b/i },
+  { key: 'skyline',  label: 'Skyline honey-locusts', colour: '#6a2c91', test: /skyline honey-?locust/i },
+  { key: 'locusts',  label: 'Other honey-locusts', colour: '#b48ad6', test: /honey-?locust/i },
+  { key: 'ashes',    label: 'Ashes',               colour: '#3a93e0', test: /\bash\b/i, not: /mountain-ash|prickly-ash/i },
+  { key: 'lindens',  label: 'Lindens',             colour: '#2bb3c0', test: /\blinden\b|\bbasswood\b/i },
+  { key: 'coffee',   label: 'Kentucky coffeetrees', colour: '#2e2a9c', test: /coffee-?tree/i },
+  { key: 'hackberry', label: 'Hackberries',        colour: '#5f8f86', test: /hackberry/i },
+  { key: 'oaks',     label: 'Oaks',                colour: '#8c510a', test: /\boak\b/i },
+  { key: 'elms',     label: 'Elms',                colour: '#1a1a1a', test: /\belm\b/i },
+  { key: 'conifers', label: 'Conifers (pines, spruces, cedars…)', colour: '#e377b8',
     test: /\b(pine|spruce|fir|cedar|larch|tamarack|hemlock|yew|juniper|arborvitae)\b/i }
 ];
 const OTHER_TREE_COLOUR = '#8a8a8a';   // grey for every other kind of tree, and unknown species
@@ -267,8 +274,9 @@ streets.addTo(map);
 const heatColours = ['#fed976', '#feb24c', '#fd8d3c', '#f03b20', '#bd0026'];
 
 // What appears at which zoom. (11 = whole island, 13 = a few neighbourhoods, 15 = a few streets, 19 = closest)
-const ZONE_ZOOM = 13;   // heat zones from here
-const TREE_ZOOM = 15;   // trees from here
+const ZONE_ZOOM = 13;     // heat zones from here
+const TREE_ZOOM = 13;     // trees from here, grouped into clusters that show how many trees they hold
+const SINGLE_ZOOM = 16;   // from here, every tree is its own dot
 
 // The heat zones image goes in its own pane UNDER the boroughs and trees (350 is below Leaflet's 400),
 // so the borough outlines and tree dots stay on top and stay clickable.
@@ -296,9 +304,14 @@ function getJSON(url) {
  
 const zonesLayer = L.layerGroup();   // holds the zones image while zoomed in
 zonesLayer.addTo(map);
-const treesLayer = L.layerGroup();   // holds the trees on screen
+const treesLayer = L.layerGroup();   // the "Public trees" layer: holds the clusters and the single trees
 treesLayer.addTo(map);
+const clusterLayer = L.layerGroup().addTo(treesLayer);   // zoom 13 to 15: clusters
+const dotsLayer = L.layerGroup().addTo(treesLayer);      // zoom 16 and closer: one dot per tree
 const treeCache = {};                // tree squares already downloaded
+const tileLayers = {};               // tree square -> its dots, built once and reused while panning
+let tileFilter = '';                 // the filter the dots in tileLayers were built for
+let clusterCells = null;             // the tree counts per small area (clusters.json), loaded once
 let heatLayer = null;                // filled in once the files below have loaded
 let zoneImage = null;
 let treeGrid = null;                 // square size and the list of squares that have trees
@@ -361,7 +374,7 @@ Promise.all([
       onEachFeature: function (feature, layer) {
         const p = feature.properties;
         layer.bindPopup('<strong>' + p.NOM + '</strong><br>' +
-          'Avg. surface temperature: ' + Number(p.temp_mean).toFixed(1) + ' °C<br>' +
+          'Avg. surface temperature: ' + Number(p.temp_mean).toFixed(1) + ' °C (whole borough)<br>' +
           'Area classed as heat island: ' + p.pct_heat_island + ' %<br>' +
           'Public trees: ' + (hasTreeData(p)
             ? p.tree_count + ' (' + p.trees_per_km2 + ' per km²)'
@@ -412,27 +425,39 @@ Promise.all([
         return '<span style="background:' + colour + '"></span>' +
           zoneInfo.lows[i].toFixed(1) + ' to ' + zoneInfo.highs[i].toFixed(1) + ' °C';
       });
-      body.innerHTML = '<strong>Avg. surface temperature</strong><br>' + boroughRows.join('<br>') +
-        '<br><strong>Heat zones (zoom in)</strong><br>' + zoneRows.join('<br>') +
-        '<br><strong>Public trees (zoom in further)</strong><br>' +
-        TREE_GROUPS.map(function (g) {
-          return '<span style="background:' + g.colour + '"></span>' + g.label;
-        }).join('<br>') +
-        '<br><span style="background:' + OTHER_TREE_COLOUR + '"></span>Other trees';
+      // Two columns side by side: temperatures (borough averages above heat zones) on the left,
+      // public trees on the right. On phones they stack into one column (see style.css).
+      body.innerHTML =
+        '<div class="legend-col">' +
+          // Only one of these two shows at a time (see updateMap): borough averages when zoomed out,
+          // heat zones when zoomed in, because the same colours mean different temperatures in each.
+          '<div class="legend-boroughs"><strong>Avg. surface temperature</strong><br>' + boroughRows.join('<br>') + '</div>' +
+          '<div class="legend-zones" hidden><strong>Heat zones</strong><br>' + zoneRows.join('<br>') + '</div>' +
+        '</div>' +
+        '<div class="legend-col">' +
+          '<strong>Public trees (zoom in)</strong><br>' +
+          '<span style="background:' + CLUSTER_COLOUR + '"></span>Cluster: number of trees<br>' +
+          TREE_GROUPS.map(function (g) {
+            return '<span style="background:' + g.colour + '"></span>' + g.label;
+          }).join('<br>') +
+          '<br><span style="background:' + OTHER_TREE_COLOUR + '"></span>Other trees' +
+        '</div>';
       setOpen(false);   // the legend starts collapsed on every screen
       return div;
     };
     legend.addTo(map);
 
-    // Layer switcher: the basemap on top, then checkboxes to turn each layer on and off.
+    // Layer switcher: checkboxes to turn each layer on and off. The street basemap isn't listed,
+    // because it's the only basemap and can't be turned off. It starts closed as a small layers icon:
+    // on a computer it opens when the mouse is over it, on a phone when you tap it.
     L.control.layers(
-      { 'Streets': streets },
+      null,
       {
         'Avg. surface temperature': heatLayer,
         'Heat zones (zoom in to see)': zonesLayer,
-        'Public trees (zoom in further)': treesLayer
+        'Public trees (zoom in)': treesLayer
       },
-      { collapsed: SMALL_SCREEN }   // on phones, a small icon you tap to open
+      { collapsed: true }
     ).addTo(map);
  
     buildChart(data.features, heatColour);
@@ -580,7 +605,7 @@ function showSpecies(name) {
   });
 }
 
-// Show only one species, and zoom in to where it's most common (in the chosen borough, or overall).
+// Show only one species, and zoom to the cluster level to see where it's grouped.
 function pickSpecies(species, spot) {
   onlySpecies = species;
   document.querySelectorAll('.species-row').forEach(function (row) {
@@ -590,16 +615,12 @@ function pickSpecies(species, spot) {
   if (!map.hasLayer(treesLayer)) { treesLayer.addTo(map); }   // turn the trees back on if they were off
   map.closePopup();
 
-  let centre = spot ? spot.split(',').map(Number) : null;
-  if (!centre && selectedName && boroughLayers[selectedName]) {
-    centre = boroughLayers[selectedName].getBounds().getCenter();   // no spot saved: the borough's middle
-  }
-  // Zoom to tree level. If the map is already there and doesn't move, redraw the trees anyway.
-  if (centre) {
-    map.setView(centre, Math.max(map.getZoom(), TREE_ZOOM));
-  } else if (map.getZoom() < TREE_ZOOM) {
-    map.setZoom(TREE_ZOOM);
-  }
+  // Zoom to the cluster level (13), so you see where this species is grouped across the area.
+  // Centred on the chosen borough if there is one, otherwise on where the map already is.
+  const centre = selectedName && boroughLayers[selectedName]
+    ? boroughLayers[selectedName].getBounds().getCenter()
+    : map.getCenter();
+  map.setView(centre, TREE_ZOOM);
   updateMap();
 }
 
@@ -619,13 +640,21 @@ function updateMap() {
   // Boroughs: full colour when zoomed out, only their outlines once the zones take over.
   heatLayer.setStyle(boroughStyle);
 
-  // Zones: add the picture once, fade it a little when the trees are on top.
+  // Legend: show the temperature ranges for what's on the map right now (boroughs or heat zones).
+  const legendBoroughs = document.querySelector('.legend-boroughs');
+  const legendZones = document.querySelector('.legend-zones');
+  if (legendBoroughs && legendZones) {
+    legendBoroughs.hidden = showZones;
+    legendZones.hidden = !showZones;
+  }
+
+  // Zones: add the picture once, fade it a little when the single tree dots are on top.
   if (showZones) {
     if (!zonesLayer.hasLayer(zoneImage)) {
       zonesLayer.addLayer(zoneImage);
       zoneImage.getElement().style.imageRendering = 'pixelated';   // sharp squares instead of a blur
     }
-    zoneImage.setOpacity(zoom >= TREE_ZOOM ? 0.5 : 0.75);
+    zoneImage.setOpacity(zoom >= SINGLE_ZOOM ? 0.5 : 0.75);
   } else {
     zonesLayer.clearLayers();
   }
@@ -633,19 +662,132 @@ function updateMap() {
   if (treeFilterBox) { treeFilterBox.style.display = showTrees ? '' : 'none'; }
 
   if (!showTrees) {
-    treesLayer.clearLayers();
+    clusterLayer.clearLayers();
+    dotsLayer.clearLayers();
     if (problems.trees) { setProblem('trees', null); }
-    setStatus(zoom < ZONE_ZOOM ? 'Zoom in to see the heat zones.' : 'Zoom in further to see the public trees.');
+    setStatus('Zoom in to see the heat zones and public trees.');
     return;
   }
 
-  // The area on screen, plus a margin of 10% so small pans don't show an empty edge,
-  // and the tree squares that touch it.
+  const thisRequest = ++requestNumber;
+  if (zoom < SINGLE_ZOOM) {
+    dotsLayer.clearLayers();
+    showClusters(thisRequest);
+  } else {
+    clusterLayer.clearLayers();
+    showSingleTrees(thisRequest);
+  }
+}
+
+
+// ---------- CLUSTERS (zoom 13 to 15) ----------
+// clusters.json is made in the notebook: for each small area (about 300 m across), how many trees of
+// each species it holds. Nearby areas are added together into one cluster per ~70 pixels of screen,
+// so zooming in splits clusters into smaller ones. No tree files are downloaded for this.
+const CLUSTER_PX = 70;
+const CLUSTER_COLOUR = '#2b5d3f';   // forest green circle for clusters of mixed trees (not used by any tree type)
+
+// The cluster colour: the dark green tree for mixed trees, or, when only one species or one tree type
+// is shown, that type's own colour, so the clusters match the single dots you see when zooming in.
+function clusterColour() {
+  if (onlySpecies) { return treeColourFor(onlySpecies); }
+  if (shownGroups.size === 1) {
+    const key = Array.from(shownGroups)[0];
+    const g = TREE_GROUPS.find(function (grp) { return grp.key === key; });
+    return g ? g.colour : OTHER_TREE_COLOUR;
+  }
+  return CLUSTER_COLOUR;
+}
+
+
+function showClusters(thisRequest) {
+  const ready = clusterCells
+    ? Promise.resolve()
+    : getJSON('../data/tree_tiles/clusters.json').then(function (data) { clusterCells = data; });
+  if (!clusterCells) { setStatus('Loading trees...'); }
+
+  ready.then(function () {
+    if (thisRequest !== requestNumber) { return; }   // the map moved again while loading
+    setProblem('trees', null);
+    drawClusters();
+  }).catch(function (err) {
+    setProblem('trees', 'The tree clusters did not load (' + (err.file || 'clusters.json') + '). ' +
+      'Zoom in closer to see single trees, or reload the page to try again.');
+    console.warn(err.message);
+  });
+}
+
+function drawClusters() {
+  const zoom = map.getZoom();
+  const view = map.getBounds().pad(0.1);
+  const species = clusterCells.species;
+  const groups = {};   // screen square -> cluster being built
+
+  clusterCells.cells.forEach(function (cell) {
+    const lat = cell[0];
+    const lng = cell[1];
+    if (!view.contains([lat, lng])) { return; }
+
+    // Count only the trees the filter shows.
+    let total = 0;
+    const counts = cell[2];   // [species number, count, species number, count, ...]
+    for (let i = 0; i < counts.length; i += 2) {
+      const name = species[counts[i]] || null;
+      if (!treeShown(name)) { continue; }
+      total += counts[i + 1];
+    }
+    if (!total) { return; }
+
+    // Which ~70 px square of the screen this area falls in.
+    const p = map.project([lat, lng], zoom);
+    const key = Math.floor(p.x / CLUSTER_PX) + '_' + Math.floor(p.y / CLUSTER_PX);
+    const g = groups[key] || (groups[key] = { total: 0, lat: 0, lng: 0 });
+    g.total += total;
+    g.lat += lat * total;   // weighted, so the cluster sits where its trees are
+    g.lng += lng * total;
+  });
+
+  clusterLayer.clearLayers();
+  const inView = map.getBounds();
+  let treesInView = 0;
+  const colour = clusterColour();
+
+  Object.keys(groups).forEach(function (key) {
+    const g = groups[key];
+    const latlng = L.latLng(g.lat / g.total, g.lng / g.total);
+    if (inView.contains(latlng)) { treesInView += g.total; }
+
+    // A circle drawn on the map's canvas (fast to draw and pan), with the number of trees as a label on top.
+    const circle = L.circleMarker(latlng, {
+      ownTree: true,                                        // so points readers add can be kept on top (below)
+      radius: Math.min(24, 9 + 4 * Math.log10(g.total)),    // bigger clusters, bigger circles
+      color: '#ffffff',
+      weight: 2,
+      fillColor: colour,
+      fillOpacity: 0.9
+    });
+    circle.bindTooltip(g.total.toLocaleString('en-CA'), {
+      permanent: true, direction: 'center', className: 'cluster-label'
+    });
+    circle.on('click', function () {
+      map.setView(latlng, Math.min(map.getZoom() + 2, SINGLE_ZOOM));   // zoom in on this cluster
+    });
+    clusterLayer.addLayer(circle);
+  });
+
+  keepOtherPointsOnTop();
+  setStatus(treesInView.toLocaleString('en-CA') + ' public trees in view, grouped' + filterWords() + '.');
+}
+
+
+// ---------- SINGLE TREES (zoom 16 and closer) ----------
+// Each tree square's dots are built once and kept. Panning only adds the squares coming into view and
+// removes the ones leaving it, instead of rebuilding every dot each time the map moves.
+function showSingleTrees(thisRequest) {
   const view = map.getBounds().pad(0.1);
   const tiles = tilesFor(view);
 
   // Download the squares we don't have yet, all at the same time (each one only once).
-  const thisRequest = ++requestNumber;
   const missing = tiles.filter(function (t) { return !treeCache[t]; });
   if (missing.length) { setStatus('Loading trees...'); }
 
@@ -659,7 +801,7 @@ function updateMap() {
       });
   })).then(function () {
     if (thisRequest !== requestNumber) { return; }   // the map moved again while downloading
-    drawTrees(tiles.filter(function (t) { return treeCache[t]; }), view);
+    drawTileDots(tiles.filter(function (t) { return treeCache[t]; }));
     setProblem('trees', failed
       ? 'Some public trees did not load, so trees may be missing from this view. Move the map or reload the page to try again.'
       : null);
@@ -681,36 +823,99 @@ function tilesFor(view) {
   return tiles;
 }
 
-function drawTrees(tiles, view) {
-  // Keep only the trees inside the area on screen.
-  const visible = [];
+// A short text for the current filter: when it changes, the kept dots are rebuilt.
+function filterKey() {
+  return onlySpecies ? 'species:' + onlySpecies : 'types:' + Array.from(shownGroups).sort().join(',');
+}
+
+// The popup for one tree, made only when that tree is clicked (not in advance for every tree).
+function treePopup(p) {
+  return '<strong>' + (p.Essence_ang || 'Unknown species') + '</strong><br>' +
+    'Trunk diameter (DBH): ' + (p.DHP != null ? p.DHP + ' cm' : 'Not recorded') + '<br>' +
+    'Planted: ' + (p.Date_Plantation || 'Not recorded');   // the notebook already removed the time
+}
+
+function drawTileDots(tiles) {
+  // A new filter: throw away the kept dots, so they're rebuilt with only the trees now shown.
+  if (filterKey() !== tileFilter) {
+    dotsLayer.clearLayers();
+    Object.keys(tileLayers).forEach(function (t) { delete tileLayers[t]; });
+    tileFilter = filterKey();
+  }
+
+  // Remove the squares that left the view (their dots are kept for later), add the ones that entered.
+  const wanted = new Set(tiles);
+  Object.keys(tileLayers).forEach(function (t) {
+    if (!wanted.has(t) && dotsLayer.hasLayer(tileLayers[t])) { dotsLayer.removeLayer(tileLayers[t]); }
+  });
+  tiles.forEach(function (t) {
+    if (!tileLayers[t]) {
+      tileLayers[t] = L.geoJSON(treeCache[t], {
+        filter: function (f) { return treeShown(f.properties.Essence_ang); },   // the tree type / species filter
+        pointToLayer: function (feature, latlng) {
+          return L.circleMarker(latlng, {
+            ownTree: true,
+            radius: TOUCH ? 4 : 2.5,   // a little bigger on touch screens
+            weight: 0,
+            fillOpacity: 0.8,
+            fillColor: treeColourFor(feature.properties.Essence_ang)   // the colour of its tree type
+          });
+        }
+      });
+      // One click handler per square: it builds the popup of whichever tree was clicked.
+      tileLayers[t].on('click', function (e) {
+        L.popup().setLatLng(e.layer.getLatLng()).setContent(treePopup(e.layer.feature.properties)).openOn(map);
+      });
+    }
+    if (!dotsLayer.hasLayer(tileLayers[t])) { dotsLayer.addLayer(tileLayers[t]); }
+  });
+
+  // Count the trees actually on screen, for the status line.
+  const inView = map.getBounds();
+  let count = 0;
   tiles.forEach(function (t) {
     treeCache[t].features.forEach(function (f) {
       const c = f.geometry.coordinates;   // GeoJSON order: [longitude, latitude]
-      if (!view.contains([c[1], c[0]])) { return; }
-      if (!treeShown(f.properties.Essence_ang)) { return; }   // the tree type / species filter
-      visible.push(f);
+      if (inView.contains([c[1], c[0]]) && treeShown(f.properties.Essence_ang)) { count++; }
     });
   });
 
-  treesLayer.clearLayers();   // remove the trees from the previous view
-  L.geoJSON({ type: 'FeatureCollection', features: visible }, {
-    pointToLayer: function (feature, latlng) {
-      return L.circleMarker(latlng, {
-        radius: TOUCH ? 4 : 2.5,   // a little bigger on touch screens
-        weight: 0,
-        fillOpacity: 0.8,
-        fillColor: treeColourFor(feature.properties.Essence_ang)   // the colour of its tree type
-      });
-    },
-    onEachFeature: function (feature, layer) {
-      const p = feature.properties;
-
-      layer.bindPopup('<strong>' + (p.Essence_ang || 'Unknown species') + '</strong><br>' +
-        'Trunk diameter (DBH): ' + (p.DHP != null ? p.DHP + ' cm' : 'Not recorded') + '<br>' +
-        'Planted: ' + (p.Date_Plantation || 'Not recorded'));   // the notebook already removed the time
-    }
-  }).addTo(treesLayer);
- 
-  setStatus(visible.length + ' public trees in view' + filterWords() + '.');
+  keepOtherPointsOnTop();
+  setStatus(count.toLocaleString('en-CA') + ' public trees in view' + filterWords() + '.');
 }
+
+// Points readers add (memory.js) are drawn on the same canvas as the trees. Bring them back on top,
+// so a tree cluster never hides one.
+function keepOtherPointsOnTop() {
+  map.eachLayer(function (layer) {
+    if (layer instanceof L.CircleMarker && !layer.options.ownTree) { layer.bringToFront(); }
+  });
+}
+
+
+// ---------- FOLD AWAY THE "ADD A POINT" PANEL ----------
+// memory.js (the course kit) makes the panel; this adds a button to open and close it, like the legend,
+// without changing memory.js itself. It runs once the whole page has loaded, after memory.js has run.
+window.addEventListener('load', function () {
+  const panel = document.querySelector('.memory-panel');
+  if (!panel) { return; }   // memory.js didn't load: nothing to fold
+
+  // Move everything memory.js put in the panel into a box that can be hidden.
+  const body = document.createElement('div');
+  body.className = 'memory-body';
+  while (panel.firstChild) { body.appendChild(panel.firstChild); }
+
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'legend-toggle';   // same look as the Legend and Tree types buttons
+  function setOpen(open) {
+    body.hidden = !open;
+    toggle.textContent = open ? 'Add points ▾' : 'Add points ▸';
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  toggle.addEventListener('click', function () { setOpen(body.hidden); });
+
+  panel.appendChild(toggle);
+  panel.appendChild(body);
+  setOpen(false);   // starts closed
+});

@@ -64,3 +64,7 @@ Recheck: [Zoomed into the map and clicked on the tree points; better ]
 2	Zoomed in and saw the heat island layer but not the trees, looked around before realizing they can zoom in more to find trees, did not notice the trees had popups. 	Zoom into the map and display heat island and tree data 	2	yes
 3	On the phone, the user used the borough drop-down menu to find the boroughs but did notice that clicking on the borough in the chart also highlighted the borough.	Clicks on either the borough in the chart or in the drop down menu 	2	yes
 4	Zoomed in to map said that it is difficult to see the trees in heat zones of 28.3 to 30.3 °C due to colorblindness.	Zoom into the map and see the heat zones and trees	3	yes
+
+
+What my map remembers? 
+My map remembers points added to the map from useers. This is useful to my project as it allows planners to add points on the map to add missing tree data, identify points on the map where the trees are damages or have been removed and where it would be benificial to plant trees. My data is kept on northamerica-northeast1 (Montréal) servers using Firebase. Users are only able to clear their own points by selecting the pooint and clicking "delete my point" in the popup. This works the memory.js file, one thing I understand about it is once you press on "Add a point" your next click is registered in memory.js after that the next click goes back to normal.
