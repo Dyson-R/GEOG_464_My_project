@@ -383,9 +383,29 @@ Promise.all([
         boroughLayers[p.NOM] = layer;
         // Clicking a borough on the map highlights it here and in the chart (the popup opens on its own).
         layer.on('click', function () { selectBorough(p.NOM, false); });
+
+        // The borough's name, written on the map. Only shown while zoomed out (see updateMap).
+        layer.bindTooltip(p.NOM, {
+          permanent: true, direction: 'center', className: 'borough-label', interactive: false
+        });
+
+        // Computers only: the outline thickens while the mouse is over a borough, to show it can be clicked.
+        // Only while zoomed out, so it never draws over the heat zones and trees.
+        if (!TOUCH) {
+          layer.on('mouseover', function () {
+            if (map.getZoom() >= ZONE_ZOOM) { return; }
+            layer.setStyle({ weight: 3.5, color: p.NOM === selectedName ? '#1b1f2a' : '#ffffff' });
+            layer.bringToFront();
+            keepOtherPointsOnTop();   // points readers added stay above the borough
+          });
+          layer.on('mouseout', function () { heatLayer.resetStyle(layer); });
+        }
       }
     });
     heatLayer.addTo(map);
+
+    // Scale bar (in metres and kilometres), bottom left of the map.
+    L.control.scale({ position: 'bottomleft', imperial: false, maxWidth: 120 }).addTo(map);
 
     // The heat zones: one picture, placed on the map by its corners. Shown only when zoomed in.
     zoneImage = L.imageOverlay('../data/heat_island/heat_zones.png', zoneInfo.bounds, {
@@ -540,7 +560,14 @@ function selectBorough(name, fromChart) {
     // Zoom so the whole borough fits, but never past the borough-colour level (zoom 12),
     // so small boroughs don't jump straight to the heat zones.
     const bounds = layer.getBounds();
-    const zoom = Math.min(map.getBoundsZoom(bounds), ZONE_ZOOM - 1);
+    let zoom = Math.min(map.getBoundsZoom(bounds), ZONE_ZOOM - 1);
+
+    // But if you're already looking at trees (zoom 13 or closer) with a tree type or species picked,
+    // keep the zoom and just move to the borough, so the trees you picked stay on the map.
+    const treeFilterOn = onlySpecies || shownGroups.size < ALL_GROUP_KEYS.length;
+    if (treeFilterOn && map.getZoom() >= TREE_ZOOM && map.hasLayer(treesLayer)) {
+      zoom = map.getZoom();
+    }
 
     // Open the popup first: opening it can nudge the map to make room for it.
     // Then centre the map on the borough, so it ends up in the middle of the map.
@@ -635,6 +662,11 @@ function updateMap() {
   if (!heatLayer) { return; }   // start-up files not loaded yet
   const zoom = map.getZoom();
   const showZones = zoom >= ZONE_ZOOM && map.hasLayer(zonesLayer);
+
+  // Borough names: shown while zoomed out, hidden once the heat zones and trees take over.
+  // On phones, only from zoom 12, since at the start the names would crowd each other.
+  const showNames = zoom < ZONE_ZOOM && !(SMALL_SCREEN && zoom < 12);
+  map.getContainer().classList.toggle('hide-borough-names', !showNames);
   const showTrees = zoom >= TREE_ZOOM && map.hasLayer(treesLayer);
 
   // Boroughs: full colour when zoomed out, only their outlines once the zones take over.
@@ -856,8 +888,10 @@ function drawTileDots(tiles) {
           return L.circleMarker(latlng, {
             ownTree: true,
             radius: TOUCH ? 4 : 2.5,   // a little bigger on touch screens
-            weight: 0,
-            fillOpacity: 0.8,
+            color: '#ffffff',          // thin white edge, so every tree colour shows on every heat colour
+            weight: 1,
+            opacity: 0.9,
+            fillOpacity: 0.9,
             fillColor: treeColourFor(feature.properties.Essence_ang)   // the colour of its tree type
           });
         }

@@ -255,3 +255,23 @@ button.species-row.selected { background: #e2ece2; outline: 2px solid var(--acce
 /* ---- About the data ---- */
 .data-notes { margin: 0; padding-left: 1.2em; font-size: 14px; line-height: 1.5; }
 .data-notes li + li { margin-top: 6px; }
+
+/* ---- Borough names on the map (zoomed out only) ---- */
+.leaflet-tooltip.borough-label {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  width: 90px;                 /* long names wrap onto two lines, after a hyphen */
+  white-space: normal;
+  text-align: center;
+  color: #1b1f2a;
+  font: 600 10.5px/1.15 system-ui, sans-serif;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff;   /* white halo, readable on every heat colour */
+  pointer-events: none;
+}
+.leaflet-tooltip.borough-label::before { display: none; }
+.hide-borough-names .leaflet-tooltip.borough-label { display: none; }
+
+/* ---- Scale bar: a little see-through white, like the other map controls ---- */
+.leaflet-control-scale-line { background: rgba(255, 255, 255, 0.85); }
