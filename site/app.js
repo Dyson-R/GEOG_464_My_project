@@ -58,27 +58,17 @@ const map = L.map('map', {
   renderer: L.canvas({ tolerance: TOUCH ? 12 : 3 })
 }).setView(START_CENTER, START_ZOOM);
 
-// "Reset view" button and borough menu, under the zoom buttons.
-let boroughMenu = null;   // the drop-down menu, filled with borough names once the boroughs load
+// "Reset view" button, beside the zoom buttons.
+let boroughMenu = null;   // (the borough drop-down menu was removed; left as null so the old checks still work)
 const resetControl = L.control({ position: 'topleft' });
 resetControl.onAdd = function () {
   const bar = L.DomUtil.create('div', 'leaflet-bar reset-view');
   const button = L.DomUtil.create('button', '', bar);
   button.type = 'button';
-  // The ⟲ symbol always shows; the words "Reset view" are hidden on phones to leave room for the menu.
   button.innerHTML = '<span aria-hidden="true">⟲</span><span class="reset-label"> Reset view</span>';
   button.setAttribute('aria-label', 'Reset view');
   button.title = 'Unselect the borough and go back to the whole island';
   button.addEventListener('click', resetView);
-
-  // Drop-down menu: picking a borough does the same as clicking it in the chart.
-  boroughMenu = L.DomUtil.create('select', '', bar);
-  boroughMenu.setAttribute('aria-label', 'Select a borough');
-  boroughMenu.innerHTML = '<option value="" disabled selected>Select a borough</option>';
-  boroughMenu.disabled = true;   // until the boroughs have loaded
-  boroughMenu.addEventListener('change', function () {
-    if (boroughMenu.value) { selectBorough(boroughMenu.value, true); }
-  });
 
   L.DomEvent.disableClickPropagation(bar);    // using the button or menu doesn't also click the map
   L.DomEvent.disableScrollPropagation(bar);
@@ -232,6 +222,46 @@ function filterWords() {
 treeFilterControl.addTo(map);
 
 // Put the borough names in the menu, in alphabetical order (French accents sorted correctly).
+// ---------- WHOLE-ISLAND SUMMARY (under the title) ----------
+// Averages over all boroughs, weighted by each borough's area, so a big borough counts more than a small one.
+function showCitySummary(features) {
+  const box = document.getElementById('city-summary');
+  if (!box) { return; }
+  // Area of one ring of points: the "shoelace" formula on the map's flat (Web Mercator) coordinates.
+  function ringArea(ring) {
+    const pts = ring.map(function (c) { return map.options.crs.project(L.latLng(c[1], c[0])); });
+    let sum = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      sum += a.x * b.y - b.x * a.y;
+    }
+    return Math.abs(sum) / 2;
+  }
+  let totalArea = 0, tempSum = 0, heatSum = 0;
+  features.forEach(function (f) {
+    const p = f.properties, g = f.geometry;
+    if (!g || p.temp_mean == null || p.pct_heat_island == null) { return; }
+    const polygons = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+    let area = 0;
+    polygons.forEach(function (poly) {
+      // Web Mercator stretches areas away from the equator; cos² of the latitude undoes that.
+      const lat = poly[0].reduce(function (s, c) { return s + c[1]; }, 0) / poly[0].length;
+      const k = Math.pow(Math.cos(lat * Math.PI / 180), 2);
+      let a = ringArea(poly[0]);
+      for (let h = 1; h < poly.length; h++) { a -= ringArea(poly[h]); }   // subtract holes
+      area += a * k;
+    });
+    totalArea += area;
+    tempSum += area * Number(p.temp_mean);
+    heatSum += area * Number(p.pct_heat_island);
+  });
+  if (totalArea === 0) { return; }
+  box.innerHTML = 'Whole island (' + features.length + ' boroughs): average surface temperature <strong>' +
+    (tempSum / totalArea).toFixed(1) + ' °C</strong>, with <strong>' + (heatSum / totalArea).toFixed(1) +
+    ' %</strong> of the area classed as heat island.';
+  box.hidden = false;
+}
+
 function fillBoroughMenu(features) {
   if (!boroughMenu) { return; }
   features
@@ -314,6 +344,7 @@ let tileFilter = '';                 // the filter the dots in tileLayers were b
 let clusterCells = null;             // the tree counts per small area (clusters.json), loaded once
 let heatLayer = null;                // filled in once the files below have loaded
 let zoneImage = null;
+let zoneInfoData = null;             // the zones image's corners and temperature ranges (heat_zones.json)
 let treeGrid = null;                 // square size and the list of squares that have trees
 let requestNumber = 0;               // used to ignore downloads that finish after you've already moved on
 
@@ -337,6 +368,7 @@ Promise.all([
   .then(function (results) {
     const data = results[0];       // the 19 boroughs
     const zoneInfo = results[1];   // where the zones image goes, and its temperature classes
+    zoneInfoData = zoneInfo;
     treeGrid = results[2];
     treeGrid.available = new Set(treeGrid.tiles);
 
@@ -382,7 +414,10 @@ Promise.all([
 
         boroughLayers[p.NOM] = layer;
         // Clicking a borough on the map highlights it here and in the chart (the popup opens on its own).
-        layer.on('click', function () { selectBorough(p.NOM, false); });
+        layer.on('click', function (e) {
+          e.originalEvent.boroughName = p.NOM;   // tells the heat zone popup (below) which borough this is
+          selectBorough(p.NOM, false);
+        });
 
         // The borough's name, written on the map. Only shown while zoomed out (see updateMap).
         layer.bindTooltip(p.NOM, {
@@ -481,7 +516,7 @@ Promise.all([
     ).addTo(map);
  
     buildChart(data.features, heatColour);
-    fillBoroughMenu(data.features);
+    showCitySummary(data.features);
     updateMap();   // in case the map starts zoomed in
   })
   .catch(function (err) {
@@ -493,6 +528,81 @@ Promise.all([
   });
  
  
+// ---------- CLICK A HEAT ZONE TO SEE ITS TEMPERATURE ----------
+// The heat zones are one picture, so they can't have their own popups. Instead, a copy of the picture is
+// kept in memory: when you click the map, the code finds the pixel under your click, reads its colour,
+// and looks up which temperature range that colour stands for.
+let zonePixels = null;   // the picture's pixels, ready to read
+
+(function loadZonePixels() {
+  const img = new Image();
+  img.onload = function () {
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    zonePixels = { ctx: ctx, width: canvas.width, height: canvas.height };
+  };
+  img.src = '../data/heat_island/heat_zones.png';   // the browser already has it, so this is quick
+})();
+
+// Which heat colour (0 = coolest to 4 = hottest) is under this point, or -1 if no heat zone (water, outside).
+function zoneClassAt(latlng) {
+  if (!zonePixels || !zoneInfoData) { return -1; }
+  // The picture lines up with the map's own projection, so place the point between the picture's corners.
+  const crs = map.options.crs;
+  const sw = crs.project(L.latLng(zoneInfoData.bounds[0]));
+  const ne = crs.project(L.latLng(zoneInfoData.bounds[1]));
+  const p = crs.project(latlng);
+  const x = Math.floor((p.x - sw.x) / (ne.x - sw.x) * zonePixels.width);
+  const y = Math.floor((ne.y - p.y) / (ne.y - sw.y) * zonePixels.height);
+  if (x < 0 || y < 0 || x >= zonePixels.width || y >= zonePixels.height) { return -1; }
+
+  const px = zonePixels.ctx.getImageData(x, y, 1, 1).data;   // [red, green, blue, see-through]
+  if (px[3] === 0) { return -1; }                            // see-through: no heat zone here
+  return heatColours.findIndex(function (hex) {
+    return parseInt(hex.slice(1, 3), 16) === px[0] &&
+           parseInt(hex.slice(3, 5), 16) === px[1] &&
+           parseInt(hex.slice(5, 7), 16) === px[2];
+  });
+}
+
+// When the heat zones are showing, a click on the map (or on a borough underneath them) opens the
+// heat zone's popup instead of the borough's. Clicks on trees, clusters and readers' points are left alone.
+// Readers' points (memory.js) open their own popup first, so a popup that just opened from anything
+// other than a borough means the click was on one of them.
+let lastPopup = { source: null, time: 0 };
+map.on('popupopen', function (e) { lastPopup = { source: e.popup._source, time: Date.now() }; });
+
+function isBoroughLayer(layer) {
+  return Object.keys(boroughLayers).some(function (n) { return boroughLayers[n] === layer; });
+}
+
+map.on('click', function (e) {
+  const zonesShowing = map.getZoom() >= ZONE_ZOOM && map.hasLayer(zonesLayer);
+  if (!zonesShowing) { return; }
+  if (e.originalEvent.treeClick) { return; }   // a tree or a cluster
+  const justOpened = Date.now() - lastPopup.time < 100;
+  if (justOpened && lastPopup.source && !isBoroughLayer(lastPopup.source) && lastPopup.source !== map) {
+    return;                                     // a reader's point opened its popup
+  }
+
+  const c = zoneClassAt(e.latlng);
+  if (c < 0) { return; }   // no heat zone here: the borough's own popup (if any) stays
+
+  let html = '<strong>Heat zone</strong><br>' +
+    'Surface temperature: ' + zoneInfoData.lows[c].toFixed(1) + ' to ' + zoneInfoData.highs[c].toFixed(1) + ' °C';
+  const borough = e.originalEvent.boroughName;
+  if (borough) {
+    const p = boroughLayers[borough].feature.properties;
+    html += '<br><span class="zone-popup-note">In ' + borough + ' (borough average ' +
+      Number(p.temp_mean).toFixed(1) + ' °C)</span>';
+  }
+  L.popup().setLatLng(e.latlng).setContent(html).openOn(map);   // replaces the borough's popup
+});
+
+
 // ---------- BOROUGH CHART ----------
 
 // How solid the borough colours are: full when zoomed out, clear once the zones show, light under the trees.
@@ -801,14 +911,16 @@ function drawClusters() {
     circle.bindTooltip(g.total.toLocaleString('en-CA'), {
       permanent: true, direction: 'center', className: 'cluster-label'
     });
-    circle.on('click', function () {
+    circle.on('click', function (e) {
+      e.originalEvent.treeClick = true;   // not a heat zone click
       map.setView(latlng, Math.min(map.getZoom() + 2, SINGLE_ZOOM));   // zoom in on this cluster
     });
     clusterLayer.addLayer(circle);
   });
 
   keepOtherPointsOnTop();
-  setStatus(treesInView.toLocaleString('en-CA') + ' public trees in view, grouped' + filterWords() + '.');
+  setStatus(treesInView.toLocaleString('en-CA') + ' public trees in view, grouped' + filterWords() + '. ' +
+    (TOUCH ? 'Tap' : 'Click') + ' a group to zoom in on it.');
 }
 
 
@@ -898,6 +1010,7 @@ function drawTileDots(tiles) {
       });
       // One click handler per square: it builds the popup of whichever tree was clicked.
       tileLayers[t].on('click', function (e) {
+        e.originalEvent.treeClick = true;   // not a heat zone click
         L.popup().setLatLng(e.layer.getLatLng()).setContent(treePopup(e.layer.feature.properties)).openOn(map);
       });
     }
@@ -915,7 +1028,8 @@ function drawTileDots(tiles) {
   });
 
   keepOtherPointsOnTop();
-  setStatus(count.toLocaleString('en-CA') + ' public trees in view' + filterWords() + '.');
+  setStatus(count.toLocaleString('en-CA') + ' public trees in view' + filterWords() + '. ' +
+    (TOUCH ? 'Tap' : 'Click') + ' a tree for its species, size and planting date.');
 }
 
 // Points readers add (memory.js) are drawn on the same canvas as the trees. Bring them back on top,

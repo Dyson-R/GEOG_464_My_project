@@ -134,40 +134,18 @@ a { color: var(--accent); }
 }
 .reset-view button:hover, .reset-view button:focus-visible { background: #eef3ee; }
 
-/* Put the reset button and menu beside the zoom buttons instead of under them
+/* Put the reset button beside the zoom buttons instead of under them
    (Leaflet normally stacks the controls in a corner on top of each other) */
 .leaflet-top.leaflet-left { display: flex; align-items: flex-start; }
 
-/* The button and the borough menu sit side by side in one white box */
 .reset-view { display: flex; align-items: stretch; background: #ffffff; }
-.reset-view select {
-  -webkit-appearance: none;   /* turn off the phone's own menu styling, which adds a wide arrow area */
-  appearance: none;           /* and cuts off the text; we draw our own small arrow instead */
-  max-width: 13em;            /* long names are cut off in the closed menu, shown in full when open */
-  padding: 6px 24px 6px 8px;  /* the right padding is room for the arrow */
-  border: 0;
-  border-left: 1px solid #ccc;
-  border-radius: 0 4px 4px 0;
-  background: #ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%231b1f2a'/%3E%3C/svg%3E") no-repeat right 8px center;
-  color: #1b1f2a;
-  font: 13px/1.2 system-ui, sans-serif;
-  cursor: pointer;
-}
-.reset-view select:disabled { color: #888888; cursor: default; }
 @media (max-width: 700px) {
-  .reset-label { display: none; }     /* phones: just the ⟲ symbol on the reset button */
-  .reset-view button { font-size: 18px; padding: 4px 10px; }
-  .reset-view select {
-    width: 11.5em;                    /* a fixed width that fits "Select a borough" plus the arrow */
-    max-width: none;
-    font-size: 16px;                  /* 16px or more stops iPhones zooming the page when you tap the menu */
-  }
+  .reset-view button { font-size: 16px; padding: 4px 10px; }
 }
 
-/* The borough menu is for phones only: on wider screens, hide it (the chart is there to pick from) */
-@media (min-width: 701px) {
-  .reset-view select { display: none; }
-}
+/* Whole-island averages under the title */
+.city-summary { margin: 4px 0 10px; font-size: 16px; color: var(--muted); }
+.city-summary strong { color: #1b1f2a; }
 
 /* ---- Second collapsible section (tree species) gets a little space above it ---- */
 section + section { margin-top: 12px; }
@@ -275,3 +253,6 @@ button.species-row.selected { background: #e2ece2; outline: 2px solid var(--acce
 
 /* ---- Scale bar: a little see-through white, like the other map controls ---- */
 .leaflet-control-scale-line { background: rgba(255, 255, 255, 0.85); }
+
+/* ---- Heat zone popup: the borough line in grey ---- */
+.zone-popup-note { color: #5b6477; font-size: 12px; }

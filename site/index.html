@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Montreal Heat Island Effect</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=17">
+  <link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
   <div class="page">
     <main class="story">
       <h1>Temperature and Public Trees in the Different Boroughs of Montreal</h1>
       <p id="status">Loading boroughs...</p>
+      <p class="city-summary" id="city-summary" hidden></p>
       <section>
         <details class="chart-panel">
           <summary>
@@ -43,10 +44,10 @@
             <span class="chart-hint chart-hint-hide">Hide details</span>
           </summary>
           <ul class="data-notes">
-            <li><strong>Temperatures are surface temperatures</strong>: how hot the ground, roofs and pavement were, not the air. They come from a Landsat 8 satellite image taken on 21 August 2025 (Îlots de chaleur 2025, Ville de Montréal).</li>
-            <li><strong>One summer day, at a coarse scale.</strong> The satellite measures heat in 100 m squares, which the City placed on a 30 m grid. Small features, like one shaded street, may not show.</li>
+            <li><strong>Temperatures</strong>The temperatures are surface temperatures, they show how hot the ground, roofs and pavement were at the time of the satellite image. They come from a Landsat 8 satellite image taken on 21 August 2025 (Îlots de chaleur 2025, Ville de Montréal).</li>
+            <li><strong>One summer day, at a coarse scale.</strong> The satellite measures heat in 100 m squares, which the City placed on a 30 m grid.</li>
             <li><strong>Two temperature scales.</strong> Zoomed out, colours show each borough's average. Zoomed in, the same colours show individual heat zones, which range much more widely, so a colour means a different temperature at each level. The legend shows the ranges for whichever one is on the map.</li>
-            <li><strong>Heat islands</strong> are the hottest of the City's five heat classes: areas of 35.1 °C or more on that day. Water is left out of the averages.</li>
+            <li><strong>Heat islands.</strong> They are the hottest of the City's five heat classes: areas of 35.1 °C or more on that day. Water is left out of the averages.</li>
             <li><strong>Trees are public trees only</strong>: street and park trees owned by the City, not trees in private yards. Anjou, LaSalle, Montréal-Nord, Saint-Laurent and L’Île-Bizard–Sainte-Geneviève keep their trees outside the City’s inventory, so they show “No data”. Outremont’s trees come from its own separate file.</li>
             <li><strong>The map covers the 19 boroughs of the City of Montréal.</strong> The island’s 15 independent municipalities (such as Westmount and Dorval) are not included.</li>
             <li><strong>Points added by readers</strong> (planting sites, hotspots, missing or damaged trees) are their own reports and have not been checked.</li>
@@ -57,7 +58,7 @@
     <div id="map"></div>
   </div>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="app.js?v=26"></script>
+  <script src="app.js?v=29"></script>
   <script src="memory.js?v=3"></script>
   <script>addMemory(map);</script>
 </body>
